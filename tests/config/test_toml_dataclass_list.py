@@ -3,9 +3,12 @@
 This addresses GitHub issue #507 for TOML config files.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, make_dataclass
+from datetime import UTC, date, datetime, time
 from textwrap import dedent
 from typing import Literal, TypedDict
+
+import pytest
 
 from cyclopts.config import Toml
 
@@ -306,3 +309,37 @@ def test_toml_inline_table_list(app, tmp_path, assert_parse_args):
         pass
 
     assert_parse_args(main, "", [User("alice", 22, "us"), User("bob", 33, "ca")])
+
+
+@pytest.mark.parametrize(
+    "type_, toml_value, expected",
+    [
+        (date, "2024-01-02", date(2024, 1, 2)),
+        (time, "03:04:05", time(3, 4, 5)),
+        (datetime, "2024-01-02T03:04:05Z", datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)),
+    ],
+)
+def test_toml_list_of_dataclasses_with_native_datetimes(app, tmp_path, assert_parse_args, type_, toml_value, expected):
+    """TOML's own date/time values work in an array of tables, like they do in a table."""
+    Event = make_dataclass("Event", [("name", str), ("when", type_)])
+    config_fn = tmp_path / "config.toml"
+    config_fn.write_text(f'[[events]]\nname = "launch"\nwhen = {toml_value}\n')
+    app.config = Toml(config_fn)
+
+    @app.default
+    def main(events: list[Event]):  # pyright: ignore[reportInvalidTypeForm]
+        pass
+
+    assert_parse_args(main, "", [Event("launch", expected)])
+
+
+def test_toml_list_of_tuples_with_native_dates(app, tmp_path, assert_parse_args):
+    config_fn = tmp_path / "config.toml"
+    config_fn.write_text("periods = [[2024-01-01, 2024-01-31], [2024-02-01, 2024-02-29]]\n")
+    app.config = Toml(config_fn)
+
+    @app.default
+    def main(periods: list[tuple[date, date]]):
+        pass
+
+    assert_parse_args(main, "", [(date(2024, 1, 1), date(2024, 1, 31)), (date(2024, 2, 1), date(2024, 2, 29))])
